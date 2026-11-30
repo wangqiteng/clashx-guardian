@@ -355,6 +355,10 @@ static int WriteApplicationIcon(NSString *path) {
     for (NSMenuItem *item in @[self.summaryItem, self.clientItem, self.capabilityItem,
                                self.ssidItem, self.nodeItem, self.diagnosisItem,
                                self.checkedItem, self.thresholdItem, self.attemptedItem, self.switchedItem]) [self.menu addItem:item];
+    self.ikuuuPermissionItem = [self actionItem:@"打开系统设置，授权 iKuuu 自动切换"
+                                       selector:@selector(authorizeIKuuu:) key:@""];
+    self.ikuuuPermissionItem.hidden = YES;
+    [self.menu insertItem:self.ikuuuPermissionItem atIndex:3];
     [self.menu addItem:NSMenuItem.separatorItem];
     [self.menu addItem:[self actionItem:@"立即检测" selector:@selector(checkNow:) key:@"r"]];
     [self.menu addItem:[self actionItem:@"立即测速并恢复" selector:@selector(recoverNow:) key:@""]];
@@ -364,9 +368,6 @@ static int WriteApplicationIcon(NSString *path) {
     [self.menu addItem:self.startItem];
     [self.menu addItem:self.stopItem];
     [self.menu addItem:self.restartItem];
-    self.ikuuuPermissionItem = [self actionItem:@"授权 iKuuu 自动保护"
-                                       selector:@selector(authorizeIKuuu:) key:@""];
-    [self.menu addItem:self.ikuuuPermissionItem];
     [self.menu addItem:NSMenuItem.separatorItem];
     self.usageItem = [self infoItem:@"Codex 剩余额度：读取中…"];
     self.usageUpdatedItem = [self infoItem:@"额度更新时间：—"];
@@ -423,13 +424,14 @@ static int WriteApplicationIcon(NSString *path) {
 }
 
 - (void)authorizeIKuuu:(id)sender {
-    (void)sender;
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = @"授权 iKuuu 自动保护";
-    alert.informativeText = @"ClashX Guardian 需要 macOS 辅助功能权限，才能在网络故障时读取 iKuuu 的测速结果并选择节点。它不会移动鼠标、输入文字或读取账号与订阅。";
-    [alert addButtonWithTitle:@"继续授权"];
-    [alert addButtonWithTitle:@"稍后"];
-    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    if (!sender) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"授权 iKuuu 自动保护";
+        alert.informativeText = @"ClashX Guardian 需要 macOS 辅助功能权限，才能在网络故障时读取 iKuuu 的测速结果并选择节点。它不会移动鼠标、输入文字或读取账号与订阅。";
+        [alert addButtonWithTitle:@"继续授权"];
+        [alert addButtonWithTitle:@"稍后"];
+        if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    }
     [self.ikuuuAdapter requestAccessibilityPermission];
     NSURL *settingsURL = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
     if (settingsURL) [NSWorkspace.sharedWorkspace openURL:settingsURL];
@@ -464,7 +466,13 @@ static int WriteApplicationIcon(NSString *path) {
     self.capabilityItem.title = [NSString stringWithFormat:@"自动切换：%@", CapabilityDisplayName(capability)];
     self.ikuuuPermissionItem.hidden = ![activeClient isEqualToString:@"ikuuu"] || [capability isEqualToString:@"ready"];
     self.ikuuuPermissionItem.title = [capability isEqualToString:@"permission_required"]
-        ? @"授权 iKuuu 自动保护" : @"重新检查 iKuuu 权限与兼容性";
+        ? @"打开系统设置，授权 iKuuu 自动切换" : @"重新检查 iKuuu 权限与兼容性";
+    if ([activeClient isEqualToString:@"ikuuu"] && [capability isEqualToString:@"permission_required"]) {
+        NSString *network = [status[@"state"] isEqualToString:@"healthy"] ? @"网络正常" : @"请查看线路状态";
+        NSString *reason = [NSString stringWithFormat:@"%@ · 自动切换等待辅助功能授权", network];
+        [self updateButton:appearance tooltip:[@"ClashX Guardian：" stringByAppendingString:reason]];
+        if (isRunning && !self.guardianOperationLabel.length) self.summaryItem.title = reason;
+    }
     [self maybePromptForIKuuuAuthorizationWithClient:activeClient capability:capability];
     self.ssidItem.title = [NSString stringWithFormat:@"Wi-Fi：%@", ssid];
     self.nodeItem.title = [NSString stringWithFormat:@"节点：%@", [self truncated:node]];

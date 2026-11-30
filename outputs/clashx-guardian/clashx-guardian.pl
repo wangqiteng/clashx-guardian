@@ -65,7 +65,8 @@ my $require_sys_proxy  = bool_cfg('REQUIRE_SYSTEM_PROXY', 1);
 my $exclude_pattern    = $cfg{EXCLUDE_PATTERN} || '(?:DIRECT|REJECT|PASS|台湾|台灣|台北|Taiwan|Taipei)';
 # 免费日本节点始终排除，兼容已安装版本的自定义排除配置。
 my $free_japan_pattern = q{(?:(?:免费|免費|free).*?(?:日本|Japan|🇯🇵)|(?:日本|Japan|🇯🇵).*?(?:免费|免費|free))};
-my $exclude_re         = eval { qr/(?:$exclude_pattern|$free_japan_pattern)/i };
+my $russia_pattern = q{(?:俄罗斯|俄羅斯|俄国|俄國|莫斯科|Russia|Moscow|Россия|Москва|🇷🇺|(?<![A-Za-z])RU(?![A-Za-z]))};
+my $exclude_re         = eval { qr/(?:$exclude_pattern|$free_japan_pattern|$russia_pattern)/i };
 die "Invalid EXCLUDE_PATTERN: $@\n" if $@;
 
 my $log_file = expand_path($cfg{LOG_FILE} || '~/Library/Logs/ClashXGuardian.log');
@@ -135,8 +136,9 @@ while ($running) {
     $proxy_url = $resolved_proxy if defined $resolved_proxy;
     my $system_proxy_ready = !$require_sys_proxy || (defined($resolved_proxy) && system_proxy_matches());
     my $clash_running = $client_setting ne 'ikuuu' && clashx_running();
+    my $meta_running = $client_setting ne 'ikuuu' && process_running('ClashX Meta');
     my $ikuuu_running = $client_setting ne 'clashx' && process_running('iKuuuVPN');
-    $active_client = choose_client(clash_running => $clash_running, ikuuu_running => $ikuuu_running);
+    $active_client = choose_client(clash_running => $clash_running, meta_running => $meta_running, ikuuu_running => $ikuuu_running);
 
     if ($active_client eq 'none') {
         $switch_capability = 'client_not_running';
@@ -335,6 +337,7 @@ sub run_capture_quiet {
 sub choose_client {
     my %state = @_;
     return 'clashx' if $state{clash_ready} || $state{clash_running};
+    return 'clashx' if $state{meta_running};
     return 'ikuuu' if $state{ikuuu_running};
     return 'none';
 }
@@ -365,7 +368,7 @@ sub resolve_proxy_url {
 }
 
 sub clashx_running {
-    return process_running('ClashX Pro') || process_running('ClashX') || process_running('ClashX Meta');
+    return process_running('ClashX Pro') || process_running('ClashX');
 }
 
 sub resolve_clash_controller {
@@ -929,6 +932,8 @@ sub run_internal_self_test {
         unless '🇯🇵 免费-日本1-Ver.7' =~ $exclude_re
             && 'Japan Free 2' =~ $exclude_re
             && '🇯🇵 日本Y01 | IEPL' !~ $exclude_re;
+    die "Russia node exclusion failed\n"
+        unless '🇷🇺 俄罗斯Y01' =~ $exclude_re && 'RU01' =~ $exclude_re && 'Peru' !~ $exclude_re;
     die "Taiwan nodes must be excluded\n"
         unless '🇹🇼 台湾Y01' =~ $exclude_re && '🇸🇬 新加坡Y02' !~ $exclude_re;
     $candidate_cursor = 0;
