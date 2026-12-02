@@ -394,7 +394,7 @@ static int WriteApplicationIcon(NSString *path) {
     }
     self.eventItems = events;
     [self.menu addItem:NSMenuItem.separatorItem];
-    [self.menu addItem:[self actionItem:@"退出 ClashX Guardian（同时停止自动保护）" selector:@selector(quitStatusApp:) key:@"q"]];
+    [self.menu addItem:[self actionItem:@"退出并停止自动保护" selector:@selector(quitStatusApp:) key:@"q"]];
     self.statusItem.menu = self.menu;
     [self updateControlItems];
     [self updateButton:GuardianAppearanceWorking tooltip:@"ClashX Guardian 正在启动"];
@@ -475,7 +475,11 @@ static int WriteApplicationIcon(NSString *path) {
     }
     [self maybePromptForIKuuuAuthorizationWithClient:activeClient capability:capability];
     self.ssidItem.title = [NSString stringWithFormat:@"Wi-Fi：%@", ssid];
-    self.nodeItem.title = [NSString stringWithFormat:@"节点：%@", [self truncated:node]];
+    id availability = status[@"nodeAvailability"];
+    NSString *availabilityText = [availability isKindOfClass:[NSNumber class]]
+        ? [NSString stringWithFormat:@"可用率 %ld%%", (long)[availability integerValue]]
+        : @"样本不足";
+    self.nodeItem.title = [NSString stringWithFormat:@"节点：%@（%@）", [self truncated:node], availabilityText];
     self.diagnosisItem.title = [NSString stringWithFormat:@"线路：%@", [self diagnosisText:status[@"diagnosis"]]];
     self.checkedItem.title = [NSString stringWithFormat:@"上次检测：%@", [self relativeTime:[status[@"timestamp"] doubleValue]]];
     NSInteger elapsed = [status[@"failureElapsed"] integerValue], threshold = [status[@"failureSeconds"] integerValue];

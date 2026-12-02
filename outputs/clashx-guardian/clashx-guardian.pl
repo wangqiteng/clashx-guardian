@@ -720,8 +720,14 @@ sub switch_ikuuu_to_working_node {
     }
 
     my $original = $benchmark->{currentNode} // $current_node;
+    for my $sample (@{$benchmark->{candidates}}) {
+        next unless ref($sample) eq 'HASH' && length($sample->{name} // '');
+        record_benchmark_result($sample->{name}, ($sample->{delay} // 0) > 0);
+    }
+    save_runtime_state();
     my @working = sort {
-        ($a->{delay} // 999999) <=> ($b->{delay} // 999999)
+        node_score($b->{name}) <=> node_score($a->{name})
+            || ($a->{delay} // 999999) <=> ($b->{delay} // 999999)
             || ($a->{name} // '') cmp ($b->{name} // '')
     } grep {
         ref($_) eq 'HASH'
@@ -805,8 +811,8 @@ sub sort_measured_candidates {
             && defined($_->[1]) && length($_->[1])
     } @_;
     return sort {
-        $a->[0] <=> $b->[0]
-            || node_score($b->[1]) <=> node_score($a->[1])
+        node_score($b->[1]) <=> node_score($a->[1])
+            || $a->[0] <=> $b->[0]
             || $a->[1] cmp $b->[1]
     } @valid;
 }
@@ -866,6 +872,8 @@ sub parallel_delay_tests {
             my $value = <$reader>;
             close $reader;
             chomp $value if defined $value;
+            record_benchmark_result($name, defined($value) && $value =~ /^\d+$/ && $value > 0)
+                unless $delay_self_test;
             push @working, [0 + $value, $name]
                 if defined($value) && $value =~ /^\d+$/ && $value > 0;
             $testing_index++;
@@ -876,20 +884,37 @@ sub parallel_delay_tests {
                 unless $delay_self_test;
         }
     }
+    save_runtime_state() unless $delay_self_test;
     return @working;
+}
+
+# 展示历史可用率，独立于排序时的近期失败惩罚。
+sub node_availability {
+    my ($name) = @_;
+    my $stats = $node_stats->{$name} || {};
+    my $success = ($stats->{benchmarkSuccess} || 0) + ($stats->{successes} || 0);
+    my $failure = ($stats->{benchmarkFailure} || 0) + ($stats->{failures} || 0);
+    return undef if $success + $failure < 3;
+    return int(100 * ($success + 1) / ($success + $failure + 2) + 0.5);
 }
 
 sub node_score {
     my ($name) = @_;
     my $stats = ref($node_stats->{$name}) eq 'HASH' ? $node_stats->{$name} : {};
-    my $score = 0;
-    $score += 120 * ($stats->{successes} || 0);
-    $score -= 35 * ($stats->{failures} || 0);
-    $score -= 160 * ($stats->{consecutiveFailures} || 0);
-    $score += 250 if ($stats->{lastSuccessAt} || 0) > time - 86400;
-    $score -= 400 if ($stats->{lastFailureAt} || 0) > time - 300;
-    $score -= int(($stats->{averageDelay} || 0) / 20);
-    return $score;
+    # 平滑成功率避免少量成功样本压过长期稳定节点。
+    my $success = ($stats->{benchmarkSuccess} || 0) + 3 * ($stats->{successes} || 0);
+    my $failure = ($stats->{benchmarkFailure} || 0) + 3 * ($stats->{failures} || 0);
+    my $probability = ($success + 1) / ($success + $failure + 2);
+    $probability *= 0.5 if ($stats->{lastFailureAt} || 0) > time - 300;
+    return $probability;
+}
+
+sub record_benchmark_result {
+    my ($name, $success) = @_;
+    my $stats = $node_stats->{$name} ||= {};
+    # 每次测速衰减旧样本，让近期表现逐渐取代过旧记录。
+    $stats->{benchmarkSuccess} = 0.98 * ($stats->{benchmarkSuccess} || 0) + ($success ? 1 : 0);
+    $stats->{benchmarkFailure} = 0.98 * ($stats->{benchmarkFailure} || 0) + ($success ? 0 : 1);
 }
 
 sub ranked_candidates {
@@ -949,6 +974,8 @@ sub run_internal_self_test {
     die "self-test failed: candidate rotation lost entries\n" unless @ranked == 4 && keys(%seen) == 4;
     my $message = diagnosis_message({ classification => 'openai_unreachable', secondarySuccesses => 1, secondaryTotal => 2 });
     die "self-test failed: diagnosis text\n" unless $message =~ /OpenAI|Codex/i;
+    my @stability_order = sort_measured_candidates([500, 'stable'], [20, 'untested_a']);
+    die "stability must precede latency\n" unless $stability_order[0]->[1] eq 'stable';
     my @measured = sort_measured_candidates([420, 'slow'], [78, 'fast'], [0, 'timeout']);
     die "self-test failed: ClashX benchmark did not prefer the lowest live latency\n"
         unless @measured == 2
@@ -1116,6 +1143,7 @@ sub write_status {
         ssid           => $active_ssid,
         wifiDevice     => $wifi_device // '',
         currentNode    => $current_node,
+        nodeAvailability => node_availability($current_node),
         proxyGroup     => $group,
         activeClient   => $active_client,
         switchCapability => $switch_capability,

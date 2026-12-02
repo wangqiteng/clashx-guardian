@@ -1,14 +1,18 @@
 namespace Guardian.Core;
 
 public sealed class Recovery(IController controller, Func<CancellationToken, Task<ProbeResult>> probe,
-    Action<string> log, Func<CancellationToken, Task>? settle = null)
+    Action<string> log, Func<CancellationToken, Task>? settle = null, NodeHistory? history = null)
 {
+    private readonly NodeHistory history = history ?? new();
     private readonly Func<CancellationToken, Task> wait = settle ?? (t => Task.Delay(2000, t));
 
     public async Task<RecoveryResult> RunAsync(string group, CancellationToken token)
     {
         var initial = await controller.SnapshotAsync(group, token);
         var candidates = await controller.BenchmarkAsync(initial.Candidates.Where(n => n != initial.Selected && Policy.IsAllowed(n)), token);
+        foreach (var name in initial.Candidates.Where(n => n != initial.Selected && Policy.IsAllowed(n)))
+            history.Record(name, candidates.Any(n => n.Name == name && n.Milliseconds > 0 && n.Milliseconds < int.MaxValue));
+        history.Save();
         if ((await probe(token)).Healthy) return new(true, false, "线路自行恢复，无需切换");
         if (candidates.Count == 0) return new(false, false, "没有测速成功的非台湾节点");
         string expected = initial.Selected;
@@ -16,7 +20,7 @@ public sealed class Recovery(IController controller, Func<CancellationToken, Tas
         bool changed = false, success = false, externalChangeObserved = false;
         try
         {
-            foreach (var candidate in candidates.Where(n => Policy.IsAllowed(n.Name)).OrderBy(n => n.Milliseconds).Take(3))
+            foreach (var candidate in candidates.Where(n => Policy.IsAllowed(n.Name) && n.Milliseconds > 0 && n.Milliseconds < int.MaxValue).OrderByDescending(n => history.Probability(n.Name)).ThenBy(n => n.Milliseconds).Take(3))
             {
                 token.ThrowIfCancellationRequested();
                 var current = await controller.SnapshotAsync(group, token);
@@ -39,6 +43,8 @@ public sealed class Recovery(IController controller, Func<CancellationToken, Tas
                 }
                 var verified = await probe(token);
                 token.ThrowIfCancellationRequested();
+                history.Record(candidate.Name, verified.Healthy);
+                history.Save();
                 if (verified.Healthy)
                 {
                     if ((await controller.SnapshotAsync(group, token)).Selected != expected)

@@ -27,6 +27,8 @@ internal sealed class TrayApp : Forms.ApplicationContext
 {
     private readonly Forms.NotifyIcon tray = new();
     private readonly Forms.Timer timer = new() { Interval = 1000 };
+    private readonly NodeHistory nodeHistory = new(Path.Combine(Storage.DirectoryPath, "node-history.json"));
+    private readonly Forms.ToolStripMenuItem nodeItem = new("节点：尚未读取") { Enabled = false };
     private readonly Forms.ToolStripMenuItem stateItem = new("启动中…") { Enabled = false };
     private readonly Forms.ToolStripMenuItem startItem = new("开启检测");
     private readonly Forms.ToolStripMenuItem pauseItem = new("暂停检测");
@@ -87,6 +89,7 @@ internal sealed class TrayApp : Forms.ApplicationContext
             ("red", Color.FromArgb(196, 91, 91)), ("gray", Color.FromArgb(140, 146, 153)) }) icons[key] = Shield(color);
         var menu = new TrayMenu();
         menu.Items.Add(stateItem);
+        menu.Items.Add(nodeItem);
         menu.Items.Add(usageItem);
         menu.Items.AddRange(usageDetails);
         menu.Items.Add(usageRefresh);
@@ -197,6 +200,17 @@ internal sealed class TrayApp : Forms.ApplicationContext
             }
             probe.RefreshRoute();
             if (route != probe.Route) { route = probe.Route; failure.Reset(); nextRecovery = TimeSpan.Zero; }
+            if (settings.AllowSwitch || settings.AllowUISwitch)
+            {
+                try
+                {
+                    using var displayApi = settings.AllowSwitch ? new ClashController(settings.ControllerUrl, Storage.ReadSecret()) : null;
+                    IController displayAdapter = controllerFactory?.Invoke() ?? (displayApi is not null ? displayApi : new NativeController());
+                    var snapshot = await displayAdapter.SnapshotAsync(settings.Group, token);
+                    nodeItem.Text = $"节点：{snapshot.Selected}（{nodeHistory.Label(snapshot.Selected)}）".Replace("&", "&&");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { nodeItem.Text = "节点：暂时无法读取"; }
+            }
             var result = await probe.RunAsync(token);
             detail = result.Detail + "\n检测路径：" + route;
             if (detail != lastProbeLogged) { Storage.Log(detail); lastProbeLogged = detail; }
@@ -222,8 +236,10 @@ internal sealed class TrayApp : Forms.ApplicationContext
                     probe.RefreshRoute();
                     if (probe.Route != route) throw new InvalidOperationException("系统代理路径已变化，停止切换");
                 });
-                var recovery = new Recovery(guard, probe.RunAsync, RecordEvent);
+                var recovery = new Recovery(guard, probe.RunAsync, RecordEvent, history: nodeHistory);
                 var recovered = await recovery.RunAsync(settings.Group, token);
+                var selected = await guard.SnapshotAsync(settings.Group, token);
+                nodeItem.Text = $"节点：{selected.Selected}（{nodeHistory.Label(selected.Selected)}）".Replace("&", "&&");
                 nextRecovery = clock.Elapsed + TimeSpan.FromSeconds(recovered.Recovered ? settings.SuccessCooldownSeconds : settings.RetrySeconds);
                 if (recovered.Recovered) failure.Reset();
                 Update(recovered.Recovered ? "green" : "red", recovered.Message);
