@@ -263,6 +263,17 @@ static int WriteApplicationIcon(NSString *path) {
     return 0;
 }
 
+// 直接绘制单行文本，避免 NSTextField 在菜单重新布局时缩窄并生成省略号。
+@interface GuardianInfoRow : NSView
+@property(nonatomic, copy) NSAttributedString *text;
+@end
+@implementation GuardianInfoRow
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    [self.text drawAtPoint:NSMakePoint(14, (NSHeight(self.bounds) - self.text.size.height) / 2)];
+}
+@end
+
 // 信息项由自定义视图决定宽度，原生标题留空，避免参与快捷键列布局。
 @interface GuardianInfoItem : NSMenuItem
 @property(nonatomic, copy) NSString *displayTitle;
@@ -272,15 +283,14 @@ static int WriteApplicationIcon(NSString *path) {
 - (void)setTitle:(NSString *)title {
     self.displayTitle = title ?: @"";
     [super setTitle:@""];
-    NSTextField *label = [NSTextField labelWithString:self.displayTitle];
-    label.font = [NSFont menuFontOfSize:0];
-    label.textColor = NSColor.secondaryLabelColor;
-    label.lineBreakMode = NSLineBreakByTruncatingTail;
-    CGFloat width = ceil([self.displayTitle sizeWithAttributes:@{NSFontAttributeName:label.font}].width) + 2;
-    label.frame = NSMakeRect(14, 3, width, 18);
-    label.autoresizingMask = NSViewWidthSizable;
-    NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width + 28, 24)];
-    [row addSubview:label];
+    NSDictionary *attributes = @{NSFontAttributeName:[NSFont menuFontOfSize:0],
+                                 NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:self.displayTitle attributes:attributes];
+    GuardianInfoRow *row = [[GuardianInfoRow alloc] initWithFrame:
+        NSMakeRect(0, 0, ceil(text.size.width) + 30, MAX(24, ceil(text.size.height) + 6))];
+    row.text = text;
+    row.accessibilityLabel = self.displayTitle;
+    row.accessibilityRole = NSAccessibilityStaticTextRole;
     self.view = row;
     self.toolTip = self.displayTitle;
     self.accessibilityLabel = self.displayTitle;
@@ -348,7 +358,14 @@ static int WriteApplicationIcon(NSString *path) {
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification; [self.timer invalidate]; [self.usageTimer invalidate]; GuardianCancelCodexUsage();
 }
-- (void)menuWillOpen:(NSMenu *)menu { (void)menu; [self refreshStatus]; }
+- (void)menuWillOpen:(NSMenu *)menu {
+    [self refreshStatus];
+    CGFloat width = 0;
+    for (NSMenuItem *item in menu.itemArray) {
+        if (!item.hidden && item.view) width = MAX(width, NSWidth(item.view.frame));
+    }
+    menu.minimumWidth = width;
+}
 
 - (NSMenuItem *)infoItem:(NSString *)title {
     NSMenuItem *item = [[GuardianInfoItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
