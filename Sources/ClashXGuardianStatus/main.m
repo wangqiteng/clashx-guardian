@@ -324,7 +324,23 @@ static int WriteApplicationIcon(NSString *path) {
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification; [self.timer invalidate]; [self.usageTimer invalidate]; GuardianCancelCodexUsage();
 }
-- (void)menuWillOpen:(NSMenu *)menu { (void)menu; [self refreshStatus]; }
+- (void)menuWillOpen:(NSMenu *)menu {
+    [self refreshStatus];
+    // 信息行自行布局，避免原生菜单为每行预留快捷键列。
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.action || item.isSeparatorItem || item.hidden) continue;
+        NSTextField *label = [NSTextField labelWithString:item.title];
+        label.font = [NSFont menuFontOfSize:0];
+        label.textColor = NSColor.secondaryLabelColor;
+        label.lineBreakMode = NSLineBreakByTruncatingTail;
+        CGFloat width = MIN(350, ceil([item.title sizeWithAttributes:@{NSFontAttributeName:label.font}].width));
+        label.frame = NSMakeRect(14, 3, width, 18);
+        NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width + 28, 24)];
+        [row addSubview:label];
+        item.view = row;
+        item.toolTip = item.title;
+    }
+}
 
 - (NSMenuItem *)infoItem:(NSString *)title {
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
