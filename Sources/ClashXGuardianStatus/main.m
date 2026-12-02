@@ -276,7 +276,7 @@ static int WriteApplicationIcon(NSString *path) {
     label.font = [NSFont menuFontOfSize:0];
     label.textColor = NSColor.secondaryLabelColor;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
-    CGFloat width = MIN(350, ceil([self.displayTitle sizeWithAttributes:@{NSFontAttributeName:label.font}].width));
+    CGFloat width = ceil([self.displayTitle sizeWithAttributes:@{NSFontAttributeName:label.font}].width) + 2;
     label.frame = NSMakeRect(14, 3, width, 18);
     label.autoresizingMask = NSViewWidthSizable;
     NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width + 28, 24)];
@@ -504,7 +504,7 @@ static int WriteApplicationIcon(NSString *path) {
     NSString *availabilityText = [availability isKindOfClass:[NSNumber class]]
         ? [NSString stringWithFormat:@"可用率 %ld%%", (long)[availability integerValue]]
         : @"样本不足";
-    self.nodeItem.title = [NSString stringWithFormat:@"节点：%@（%@）", [self truncated:node], availabilityText];
+    self.nodeItem.title = [NSString stringWithFormat:@"节点：%@（%@）", node, availabilityText];
     self.diagnosisItem.title = [NSString stringWithFormat:@"线路：%@", [self diagnosisText:status[@"diagnosis"]]];
     self.checkedItem.title = [NSString stringWithFormat:@"上次检测：%@", [self relativeTime:[status[@"timestamp"] doubleValue]]];
     NSInteger elapsed = [status[@"failureElapsed"] integerValue], threshold = [status[@"failureSeconds"] integerValue];
