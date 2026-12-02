@@ -263,6 +263,30 @@ static int WriteApplicationIcon(NSString *path) {
     return 0;
 }
 
+// 信息项由自定义视图决定宽度，原生标题留空，避免参与快捷键列布局。
+@interface GuardianInfoItem : NSMenuItem
+@property(nonatomic, copy) NSString *displayTitle;
+@end
+
+@implementation GuardianInfoItem
+- (void)setTitle:(NSString *)title {
+    self.displayTitle = title ?: @"";
+    [super setTitle:@""];
+    NSTextField *label = [NSTextField labelWithString:self.displayTitle];
+    label.font = [NSFont menuFontOfSize:0];
+    label.textColor = NSColor.secondaryLabelColor;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    CGFloat width = MIN(350, ceil([self.displayTitle sizeWithAttributes:@{NSFontAttributeName:label.font}].width));
+    label.frame = NSMakeRect(14, 3, width, 18);
+    label.autoresizingMask = NSViewWidthSizable;
+    NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width + 28, 24)];
+    [row addSubview:label];
+    self.view = row;
+    self.toolTip = self.displayTitle;
+    self.accessibilityLabel = self.displayTitle;
+}
+@end
+
 @interface GuardianAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSMenu *menu;
@@ -324,26 +348,11 @@ static int WriteApplicationIcon(NSString *path) {
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification; [self.timer invalidate]; [self.usageTimer invalidate]; GuardianCancelCodexUsage();
 }
-- (void)menuWillOpen:(NSMenu *)menu {
-    [self refreshStatus];
-    // 信息行自行布局，避免原生菜单为每行预留快捷键列。
-    for (NSMenuItem *item in menu.itemArray) {
-        if (item.action || item.isSeparatorItem || item.hidden) continue;
-        NSTextField *label = [NSTextField labelWithString:item.title];
-        label.font = [NSFont menuFontOfSize:0];
-        label.textColor = NSColor.secondaryLabelColor;
-        label.lineBreakMode = NSLineBreakByTruncatingTail;
-        CGFloat width = MIN(350, ceil([item.title sizeWithAttributes:@{NSFontAttributeName:label.font}].width));
-        label.frame = NSMakeRect(14, 3, width, 18);
-        NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width + 28, 24)];
-        [row addSubview:label];
-        item.view = row;
-        item.toolTip = item.title;
-    }
-}
+- (void)menuWillOpen:(NSMenu *)menu { (void)menu; [self refreshStatus]; }
 
 - (NSMenuItem *)infoItem:(NSString *)title {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+    NSMenuItem *item = [[GuardianInfoItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    item.title = title;
     item.enabled = NO;
     return item;
 }
