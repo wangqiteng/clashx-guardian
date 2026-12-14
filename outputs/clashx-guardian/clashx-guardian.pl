@@ -65,8 +65,10 @@ my $require_sys_proxy  = bool_cfg('REQUIRE_SYSTEM_PROXY', 1);
 my $exclude_pattern    = $cfg{EXCLUDE_PATTERN} || '(?:DIRECT|REJECT|PASS|台湾|台灣|台北|Taiwan|Taipei)';
 # 免费日本节点始终排除，兼容已安装版本的自定义排除配置。
 my $free_japan_pattern = q{(?:(?:免费|免費|free).*?(?:日本|Japan|🇯🇵)|(?:日本|Japan|🇯🇵).*?(?:免费|免費|free))};
+# 按地区和用途同时匹配，保留同编号的普通线路。
+my $download_japan_pattern = qr/(?=.*(?:日本|Japan|🇯🇵))(?=.*(?:下载专用|下載專用|download[ -]?only))/i;
 my $russia_pattern = q{(?:俄罗斯|俄羅斯|俄国|俄國|莫斯科|Russia|Moscow|Россия|Москва|🇷🇺|(?<![A-Za-z])RU(?![A-Za-z]))};
-my $exclude_re         = eval { qr/(?:$exclude_pattern|$free_japan_pattern|$russia_pattern)/i };
+my $exclude_re         = eval { qr/(?:$exclude_pattern|$free_japan_pattern|$download_japan_pattern|$russia_pattern)/i };
 die "Invalid EXCLUDE_PATTERN: $@\n" if $@;
 
 my $log_file = expand_path($cfg{LOG_FILE} || '~/Library/Logs/ClashXGuardian.log');
@@ -636,7 +638,7 @@ sub switch_clashx_to_working_node {
         }
     }
     my $switch_failed_message = '候选节点均未通过完整连通性检查';
-    if (length $current) {
+    if (length $current && $current !~ $download_japan_pattern) {
         my $restore = controller_request('PUT', $path, { name => $current }, 5);
         my $observed = current_selected_node();
         if (defined($observed) && $observed eq $current) {
@@ -776,7 +778,7 @@ sub switch_ikuuu_to_working_node {
     }
 
     my $message = 'iKuuu 候选节点均未通过完整连通性检查';
-    if (length $original) {
+    if (length $original && $original !~ $download_japan_pattern) {
         my $restored = ikuuu_request('restore', { node => $original }, 8);
         if ($restored && $restored->{success}) {
             $current_node = $restored->{currentNode} // $original;
@@ -957,6 +959,10 @@ sub run_internal_self_test {
         unless '🇯🇵 免费-日本1-Ver.7' =~ $exclude_re
             && 'Japan Free 2' =~ $exclude_re
             && '🇯🇵 日本Y01 | IEPL' !~ $exclude_re;
+    die "Japan download filter failed\n"
+        unless '🇯🇵 日本Y05 | 下载专用 | x0.01' =~ $exclude_re
+            && '🇯🇵 日本Y06 | 下载专用 | x0.01' =~ $exclude_re
+            && '日本Y05 | IEPL' !~ $exclude_re && '香港Y06 | 下载专用' !~ $exclude_re;
     die "Russia node exclusion failed\n"
         unless '🇷🇺 俄罗斯Y01' =~ $exclude_re && 'RU01' =~ $exclude_re && 'Peru' !~ $exclude_re;
     die "Taiwan nodes must be excluded\n"
