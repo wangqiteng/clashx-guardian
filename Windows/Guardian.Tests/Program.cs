@@ -34,6 +34,9 @@ Check(NativeLabels.Parse("🇺🇲 美国Y01 | IEPL | x1.5 超时") is { Name: "
 Check(NativeLabels.Parse("不使用节点 44 ms") == null && NativeLabels.Parse("🔰 选择节点") == null, "never select direct route or group header as a node");
 Check(NativeLabels.Parse("🇹🇼 台湾Y01 40 ms") == null, "native client retains excluded-region policy");
 foreach (var name in new[] { "台湾 Y01", "台灣", "臺北", "🇹🇼 Y02", "Taipei 1", "Taiwan", "TW-01", "DIRECT", "REJECT" }) Check(!Policy.IsAllowed(name), "exclude " + name);
+Check(!Policy.IsAllowed("🇯🇵 日本Y05 | 下载专用 | x0.01"), "exclude download Y05");
+Check(!Policy.IsAllowed("🇯🇵 日本Y06 | 下载专用 | x0.01"), "exclude download Y06");
+Check(Policy.IsAllowed("日本Y05 | IEPL") && Policy.IsAllowed("香港Y06 | 下载专用"), "keep other routes");
 Check(Policy.IsAllowed("日本 Y01 | IEPL"), "allow Japan");
 foreach (var address in new[] { "http://192.168.1.1:9090", "http://example.com", "http://127.0.0.1:9090/api", "http://a:b@127.0.0.1:9090", "http://127.0.0.1:9090?secret=x" })
 {
