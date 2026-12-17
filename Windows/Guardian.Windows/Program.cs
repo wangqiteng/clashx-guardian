@@ -200,6 +200,7 @@ internal sealed class TrayApp : Forms.ApplicationContext
             }
             probe.RefreshRoute();
             if (route != probe.Route) { route = probe.Route; failure.Reset(); nextRecovery = TimeSpan.Zero; }
+            bool monitorOnly = false;
             if (settings.AllowSwitch || settings.AllowUISwitch)
             {
                 try
@@ -207,7 +208,8 @@ internal sealed class TrayApp : Forms.ApplicationContext
                     using var displayApi = settings.AllowSwitch ? new ClashController(settings.ControllerUrl, Storage.ReadSecret()) : null;
                     IController displayAdapter = controllerFactory?.Invoke() ?? (displayApi is not null ? displayApi : new NativeController());
                     var snapshot = await displayAdapter.SnapshotAsync(settings.Group, token);
-                    nodeItem.Text = $"节点：{snapshot.Selected}（{nodeHistory.Label(snapshot.Selected)}）".Replace("&", "&&");
+                    monitorOnly = snapshot.MonitorOnly;
+                    nodeItem.Text = monitorOnly ? ("客户端自动选择：" + snapshot.Selected.Replace("&", "&&")) : $"节点：{snapshot.Selected}（{nodeHistory.Label(snapshot.Selected)}）".Replace("&", "&&");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { nodeItem.Text = "节点：暂时无法读取"; }
             }
@@ -215,6 +217,12 @@ internal sealed class TrayApp : Forms.ApplicationContext
             detail = result.Detail + "\n检测路径：" + route;
             if (detail != lastProbeLogged) { Storage.Log(detail); lastProbeLogged = detail; }
             var due = failure.Observe(result.Healthy, clock.Elapsed, settings.FailureSeconds);
+            if (monitorOnly)
+            {
+                failure.Reset();
+                Update(result.Healthy ? "green" : "red", result.Healthy ? "网络正常 · 仅检测" : "网络异常 · 等待客户端自动选择");
+                return;
+            }
             if (manualRecovery || (due && clock.Elapsed >= nextRecovery))
             {
                 if (!(settings.AllowSwitch || settings.AllowUISwitch))

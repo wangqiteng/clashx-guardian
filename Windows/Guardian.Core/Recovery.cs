@@ -9,6 +9,8 @@ public sealed class Recovery(IController controller, Func<CancellationToken, Tas
     public async Task<RecoveryResult> RunAsync(string group, CancellationToken token)
     {
         var initial = await controller.SnapshotAsync(group, token);
+        if (initial.MonitorOnly)
+            return new((await probe(token)).Healthy, false, "客户端自动选择，Guardian 仅检测");
         var candidates = await controller.BenchmarkAsync(initial.Candidates.Where(n => n != initial.Selected && Policy.IsAllowed(n)), token);
         foreach (var name in initial.Candidates.Where(n => n != initial.Selected && Policy.IsAllowed(n)))
             history.Record(name, candidates.Any(n => n.Name == name && n.Milliseconds > 0 && n.Milliseconds < int.MaxValue));
@@ -24,7 +26,7 @@ public sealed class Recovery(IController controller, Func<CancellationToken, Tas
             {
                 token.ThrowIfCancellationRequested();
                 var current = await controller.SnapshotAsync(group, token);
-                if (current.Selected != expected)
+                if (current.MonitorOnly || current.Selected != expected)
                 {
                     externalChangeObserved = true;
                     return new(false, false, "检测到用户或客户端修改节点，停止自动操作");
@@ -75,7 +77,7 @@ public sealed class Recovery(IController controller, Func<CancellationToken, Tas
                     try
                     {
                         var current = await controller.SnapshotAsync(group, rollback.Token);
-                        if (current.Selected == expected || (lastOwned != initial.Selected && current.Selected == lastOwned))
+                        if (!current.MonitorOnly && (current.Selected == expected || (lastOwned != initial.Selected && current.Selected == lastOwned)))
                         {
                             await controller.SelectAsync(group, initial.Selected, rollback.Token);
                             if ((await controller.SnapshotAsync(group, rollback.Token)).Selected != initial.Selected)

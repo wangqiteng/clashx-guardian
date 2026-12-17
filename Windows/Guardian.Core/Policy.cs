@@ -53,7 +53,7 @@ public sealed record ProbeResult(bool Primary, bool Public, string Detail)
     public bool Healthy => Primary && Public;
 }
 public sealed record ProxyNode(string Name, string Type, string? Now, string[]? All);
-public sealed record Snapshot(string Group, string Selected, IReadOnlyList<string> Candidates);
+public sealed record Snapshot(string Group, string Selected, IReadOnlyList<string> Candidates, bool MonitorOnly = false);
 public sealed record DelayResult(string Name, int Milliseconds);
 public sealed record RecoveryResult(bool Recovered, bool Changed, string Message);
 

@@ -34,7 +34,20 @@ public sealed class ClashController : IController, IDisposable
     public async Task<Snapshot> SnapshotAsync(string group, CancellationToken token)
     {
         var nodes = await ReadAsync(token);
-        if (!nodes.TryGetValue(group, out var selected) || selected.Type != "Selector" || selected.All == null || selected.Now == null)
+        if (!nodes.TryGetValue(group, out var selected))
+            throw new InvalidOperationException("策略组不存在，请重新配置");
+        // 自动策略由客户端维护，沿选中路径查看实际出口。
+        var cursor = selected;
+        var visited = new HashSet<string>();
+        bool automatic = false;
+        while (visited.Add(cursor.Name))
+        {
+            automatic |= cursor.Type is "URLTest" or "Fallback" or "LoadBalance";
+            if (cursor.Now == null || !nodes.TryGetValue(cursor.Now, out var next)) break;
+            cursor = next;
+        }
+        if (automatic) return new Snapshot(group, cursor.Now ?? cursor.Name, Array.Empty<string>(), true);
+        if (selected.Type != "Selector" || selected.All == null || selected.Now == null)
             throw new InvalidOperationException("策略组不存在或不是手动选择组，请重新配置");
         // 只选择本组直接成员中的实际节点，不改动嵌套策略组或特殊路由。
         var candidates = selected.All.Where(n => Policy.IsAllowed(n) && nodes.TryGetValue(n, out var node) &&

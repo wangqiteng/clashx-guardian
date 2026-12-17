@@ -50,7 +50,7 @@ internal sealed class SettingsDialog : Forms.Form
         {
             using var controller = new ClashController(target, password);
             var nodes = await controller.ReadAsync(lifetime.Token);
-            foreach (var node in nodes.Values.Where(n => n.Type == "Selector" && n.All != null)) group.Items.Add(node.Name);
+            foreach (var node in nodes.Values.Where(n => (n.Type is "Selector" or "URLTest" or "Fallback" or "LoadBalance") && n.All != null)) group.Items.Add(node.Name);
             verifiedAddress = target; verifiedSecret = password;
             if (group.Items.Contains(Result.Group)) group.SelectedItem = Result.Group;
             else if (group.Items.Count == 1) group.SelectedIndex = 0;
