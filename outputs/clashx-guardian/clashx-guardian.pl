@@ -57,6 +57,7 @@ my $proxy_url = $proxy_setting =~ /^auto$/i ? 'http://127.0.0.1:7890' : $proxy_s
 die "PROXY_URL must use a loopback HTTP/SOCKS proxy\n"
     unless $proxy_url =~ m{^(?:http|socks5h?)://(?:127\.0\.0\.1|localhost):\d+$}i;
 
+my $clash_proxies = {};
 my $group_setting      = $cfg{PROXY_GROUP} || 'auto';
 my $group              = $group_setting =~ /^auto$/i ? 'Proxy' : $group_setting;
 my $secret             = $cfg{CONTROLLER_SECRET} // '';
@@ -174,8 +175,9 @@ while ($running) {
             next;
         }
         $group = $resolved_group;
-        $switch_capability = 'ready';
-        $current_node = current_selected_node() // $current_node;
+        my $route = automatic_route($clash_proxies, $group);
+        $switch_capability = defined($route) ? 'client_managed' : 'ready';
+        $current_node = $route // $clash_proxies->{$group}->{now} // '';
     } else {
         if ($force_recovery || time - $last_ikuuu_inspect >= 30 || $switch_capability eq 'client_not_running') {
             my $inspection = ikuuu_request('inspect', {}, 5);
@@ -190,7 +192,7 @@ while ($running) {
         }
     }
 
-    if ($force_recovery) {
+    if ($force_recovery && $switch_capability ne 'client_managed') {
         $last_attempt = time;
         save_runtime_state();
         state_log('switching', 'WARN', 'manual latency benchmark and recovery requested');
@@ -214,6 +216,10 @@ while ($running) {
     my $failed_for = time - $fail_since;
     state_log('unhealthy', 'WARN', sprintf('%s; timer %.0f/%ds', diagnosis_message($diagnosis), $failed_for, $failure_seconds));
 
+    if ($switch_capability eq 'client_managed') {
+        interruptible_sleep($interval);
+        next;
+    }
     if ($failed_for >= $failure_seconds) {
         my $successful_wait = $last_switch ? $cooldown_seconds - (time - $last_switch) : 0;
         my $failed_wait = ($last_attempt > $last_switch) ? $failed_retry - (time - $last_attempt) : 0;
@@ -394,13 +400,37 @@ sub resolve_clash_controller {
     return 'http://127.0.0.1:9090';
 }
 
+# 只沿当前选中的策略链查找，避免其他分组中的自动策略影响手动节点。
+sub automatic_route {
+    my ($proxies, $name) = @_;
+    my %visited;
+    my $automatic = 0;
+    while (defined($name) && !$visited{$name}++) {
+        my $entry = $proxies->{$name};
+        last unless ref($entry) eq 'HASH';
+        $automatic = 1 if ($entry->{type} // '') =~ /^(?:url-?test|fallback|load-?balance)$/i;
+        last unless length($entry->{now} // '');
+        $name = $entry->{now};
+    }
+    return $automatic ? $name : undef;
+}
+
 sub resolve_clash_group {
-    return $group_setting unless $group_setting =~ /^auto$/i;
+    $clash_proxies = {};
     my $response = controller_request('GET', '/proxies', undef, 3);
     return undef unless $response->{success};
     my $data = eval { decode_json($response->{content}) };
     return undef if $@ || ref($data) ne 'HASH' || ref($data->{proxies}) ne 'HASH';
     my $proxies = $data->{proxies};
+    $clash_proxies = $proxies;
+    return $group_setting if $group_setting !~ /^auto$/i && exists $proxies->{$group_setting};
+    # 识别新订阅的主选择组，切回手动节点时仍可按原策略恢复。
+    my @primary = grep {
+        /节点选择|節點選擇/ && ($proxies->{$_}->{type} // '') eq 'Selector'
+            && ref($proxies->{$_}->{all}) eq 'ARRAY'
+    } keys %$proxies;
+    return $primary[0] if @primary == 1;
+    return undef unless $group_setting =~ /^auto$/i;
     my @selectors = grep {
         ref($proxies->{$_}) eq 'HASH'
             && ($proxies->{$_}->{type} // '') =~ /selector/i
@@ -578,6 +608,11 @@ sub switch_clashx_to_working_node {
     }
 
     my $current = $data->{now} // '';
+    my $resolved = resolve_clash_group();
+    return 0 unless defined($resolved) && $resolved eq $group
+        && !automatic_route($clash_proxies, $group)
+        && ($clash_proxies->{$group}->{now} // '') eq $current;
+    my $expected = $current;
     my @all_candidates = grep { defined && length && $_ ne $current && $_ !~ $exclude_re } @{$data->{all}};
     $testing_total = scalar(@all_candidates);
     $testing_index = 0;
@@ -597,12 +632,14 @@ sub switch_clashx_to_working_node {
         my ($delay, $name) = @$candidate;
         $candidate_node = "$name · ${delay} ms";
         write_status('switching', 'WARN', "verifying lowest-latency candidate '$name' (${delay}ms)");
+        return 0 unless confirmed_selected_node($expected);
         my $put = controller_request('PUT', $path, { name => $name }, 5);
         my $selected = confirmed_selected_node($name);
         unless (defined $selected) {
             log_msg('WARN', "selector did not confirm '$name' after PUT: HTTP $put->{status}");
             next;
         }
+        $expected = $name;
         log_msg('WARN', "PUT for '$name' returned HTTP $put->{status}, but controller state confirms selection")
             unless $put->{success};
         log_msg('INFO', "selected '$name' (${delay}ms); verifying connectivity");
@@ -638,7 +675,7 @@ sub switch_clashx_to_working_node {
         }
     }
     my $switch_failed_message = '候选节点均未通过完整连通性检查';
-    if (length $current && $current !~ $download_japan_pattern) {
+    if (length $current && $current !~ $download_japan_pattern && confirmed_selected_node($expected)) {
         my $restore = controller_request('PUT', $path, { name => $current }, 5);
         my $observed = current_selected_node();
         if (defined($observed) && $observed eq $current) {
@@ -959,6 +996,14 @@ sub run_internal_self_test {
         unless '🇯🇵 免费-日本1-Ver.7' =~ $exclude_re
             && 'Japan Free 2' =~ $exclude_re
             && '🇯🇵 日本Y01 | IEPL' !~ $exclude_re;
+    my $routes = {
+        '🚀 节点选择' => {type => 'Selector', now => '♻️ 自动选择'},
+        '♻️ 自动选择' => {type => 'URLTest', now => '深港专线'},
+    };
+    die "automatic route detection failed\n"
+        unless automatic_route($routes, '🚀 节点选择') eq '深港专线';
+    $routes->{'🚀 节点选择'}->{now} = '深港专线';
+    die "manual route misidentified\n" if automatic_route($routes, '🚀 节点选择');
     die "Japan download filter failed\n"
         unless '🇯🇵 日本Y05 | 下载专用 | x0.01' =~ $exclude_re
             && '🇯🇵 日本Y06 | 下载专用 | x0.01' =~ $exclude_re

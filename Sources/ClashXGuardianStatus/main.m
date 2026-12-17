@@ -505,7 +505,11 @@ static int WriteApplicationIcon(NSString *path) {
     NSString *capability = [status[@"switchCapability"] isKindOfClass:NSString.class]
         ? status[@"switchCapability"] : @"unknown";
     self.clientItem.title = [NSString stringWithFormat:@"当前客户端：%@", ClientDisplayName(activeClient)];
-    self.capabilityItem.title = [NSString stringWithFormat:@"自动切换：%@", CapabilityDisplayName(capability)];
+    BOOL managed = [capability isEqualToString:@"client_managed"];
+    self.capabilityItem.title = managed ? @"客户端自动选择 · Guardian 仅检测" :
+        [NSString stringWithFormat:@"自动切换：%@", CapabilityDisplayName(capability)];
+    NSInteger recoveryIndex = [self.menu indexOfItemWithTarget:self andAction:@selector(recoverNow:)];
+    if (recoveryIndex >= 0) [self.menu itemAtIndex:recoveryIndex].hidden = managed;
     self.ikuuuPermissionItem.hidden = ![activeClient isEqualToString:@"ikuuu"] || [capability isEqualToString:@"ready"];
     self.ikuuuPermissionItem.title = [capability isEqualToString:@"permission_required"]
         ? @"打开系统设置，授权 iKuuu 自动切换" : @"重新检查 iKuuu 权限与兼容性";
